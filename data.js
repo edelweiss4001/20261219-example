@@ -38,6 +38,10 @@ window.APP_DATA = {
     label: "서울풍납초등학교 교표",
     isAiGenerated: false,
   },
+  officeLogo: {
+    image: "images/sen-logo.png",
+    label: "서울특별시교육청",
+  },
 
   // ── 다짐서 설정 ────────────────────────────────────────
   certificate: {
@@ -125,7 +129,26 @@ window.APP_DATA = {
       ],
       description: "AI·에듀테크는 돕는 도구이고, 판단의 주인은 나예요.",
       descriptionSource: "핵심 가치·15쪽",
-      mission: null,
+      mission: {
+        type: "order",
+        label: "미션",
+        deviceTitle: "AI 과학 탐구 노트",
+        title: "AI 도우미와 탐구하는 올바른 순서 맞히기",
+        situation: "과학 수업, 디벗으로 식물 자라기를 조사할 차례예요.",
+        instruction: "먼저 스스로 생각하고 성장까지 확인하도록, 할 일 카드를 알맞은 순서(1~5번)대로 눌러요.",
+        items: [
+          { id: "think", order: 1, emoji: "🤔", text: "문제에서 내가 아는 것을 먼저 떠올려 보기" },
+          { id: "ask", order: 2, emoji: "💬", text: "떠오른 생각을 바탕으로 AI에게 궁금한 점 물어보기" },
+          { id: "verify", order: 3, emoji: "📚", text: "AI가 알려 준 내용이 맞는지 교과서나 선생님께 확인하기" },
+          { id: "write", order: 4, emoji: "✏️", text: "확인한 내용을 바탕으로 내 말로 정리해 적기" },
+          { id: "reflect", order: 5, emoji: "🌱", text: "처음 생각과 지금 달라진 나의 성장 모습 돌아보기" },
+        ],
+        initialDeckOrder: ["ask", "verify", "think", "reflect", "write"],
+        hint: "AI에게 묻기 전에 내 생각이 먼저, 정리해 적기 전에 다시 확인이 먼저예요!",
+        completeTitle: "미션 완료!",
+        learned: "AI를 쓰기 전에 스스로 먼저 생각하고, 찾은 내용은 다시 확인하며 내 성장 과정을 돌아보아요.",
+        nextButtonLabel: "약속 보러 가기",
+      },
       promises: [
         { text: "AI·에듀테크를 활용하기 전에 스스로 먼저 생각하는 시간을 갖겠습니다.", source: "활용 전·40쪽" },
         { text: "찾은 정보가 맞는지 책이나 선생님께 질문해 다시 확인하겠습니다.", source: "활용 중·40쪽" },

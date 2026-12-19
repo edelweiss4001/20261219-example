@@ -24,6 +24,7 @@
     collected: new Set(),
     checkedPromises: {},
     missionSelection: {},
+    missionOrderState: {},
     packOpened: false,
     studentName: "",
     signatureDataUrl: "",
@@ -101,11 +102,33 @@
   }
 
   function hasMission(value) {
-    return Boolean(
-      value.mission &&
-        Array.isArray(value.mission.choices) &&
-        value.mission.choices.length > 0
-    );
+    if (!value || !value.mission) return false;
+    if (value.mission.type === "order") {
+      return Array.isArray(value.mission.items) && value.mission.items.length > 0;
+    }
+    return Array.isArray(value.mission.choices) && value.mission.choices.length > 0;
+  }
+
+  function getMissionOrderState(value) {
+    const m = value.mission;
+    if (!state.missionOrderState[value.id]) {
+      const ids = m.items.map((it) => it.id);
+      let deck;
+      if (Array.isArray(m.initialDeckOrder) && m.initialDeckOrder.length === ids.length) {
+        deck = m.initialDeckOrder.filter((id) => ids.includes(id));
+      } else {
+        deck = ids.slice().reverse();
+      }
+      state.missionOrderState[value.id] = {
+        deck,
+        placed: [], // 올바른 순서대로 채운 id 배열
+        wrongId: null,
+        statusKind: "guide", // guide | step | hint | done
+        feedbackText: "",
+        solved: false,
+      };
+    }
+    return state.missionOrderState[value.id];
   }
 
   function getAvailableSteps(value) {
@@ -268,6 +291,12 @@
       DATA.background && DATA.background.creditText
         ? `<p class="start-bg-credit">${escapeHtml(DATA.background.creditText)}</p>`
         : "";
+    const officeLogoHtml =
+      DATA.officeLogo && DATA.officeLogo.image
+        ? `<div class="start-office-logo">
+            <img src="${escapeHtml(DATA.officeLogo.image)}" alt="${escapeHtml(DATA.officeLogo.label || "서울특별시교육청")}" />
+          </div>`
+        : "";
 
     appRoot.innerHTML = `
       <section class="screen start-screen" aria-label="시작 화면">
@@ -301,7 +330,10 @@
           <p class="privacy-line">${escapeHtml(DATA.privacyNotice)}</p>
         </div>
 
-        ${bgCredit}
+        <div class="start-bottom-meta">
+          ${bgCredit}
+          ${officeLogoHtml}
+        </div>
       </section>
     `;
 
@@ -492,50 +524,183 @@
       nextLabel = hasMission(value) ? "미션 보기" : "약속 체크하기";
     } else if (state.activeStep === "mission") {
       const m = value.mission;
-      const selectedIdx = state.missionSelection[value.id];
-      const choicesHtml = m.choices
-        .map((c, idx) => {
-          const isWrong = selectedIdx === idx && !c.isCorrect;
-          let cls = "mission-choice-btn";
-          if (selectedIdx === idx) {
-            cls += c.isCorrect ? " selected-correct" : " selected-wrong";
-          }
-          return `
-            <button
-              type="button"
-              class="${cls}"
-              data-action="select-mission-choice"
-              data-choice-idx="${idx}"
-              aria-invalid="${isWrong ? "true" : "false"}"
-            >${escapeHtml(c.text)}</button>
+      if (m.type === "order") {
+        const ms = getMissionOrderState(value);
+        const total = m.items.length;
+        const nextNum = ms.placed.length + 1;
+        const itemMap = {};
+        m.items.forEach((it) => {
+          itemMap[it.id] = it;
+        });
+
+        const slotsHtml = m.items
+          .map((_, idx) => {
+            const slotNum = idx + 1;
+            const placedId = ms.placed[idx];
+            const placedItem = placedId ? itemMap[placedId] : null;
+            const isTarget = !ms.solved && idx === ms.placed.length;
+            const cls = [
+              "mo-slot",
+              placedItem ? "is-filled" : "",
+              isTarget ? "is-target" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            const arrow =
+              idx < total - 1
+                ? `<span class="mo-slot-arrow" aria-hidden="true">›</span>`
+                : "";
+            return `
+              <div class="${cls}" aria-label="${slotNum}번 ${placedItem ? escapeHtml(placedItem.text) : isTarget ? "지금 고를 칸" : "빈 칸"}">
+                <span class="mo-slot-num tabular-nums">${slotNum}번</span>
+                <span class="mo-slot-body">${placedItem ? `<span class="mo-slot-emoji" aria-hidden="true">${placedItem.emoji}</span>` : isTarget ? `<span class="mo-slot-pick">여기에</span>` : `<span class="mo-slot-empty">·</span>`}</span>
+              </div>
+              ${arrow}
+            `;
+          })
+          .join("");
+
+        const cardsHtml = ms.deck
+          .map((id) => {
+            const item = itemMap[id];
+            if (!item) return "";
+            const placedIdx = ms.placed.indexOf(id);
+            const isPlaced = placedIdx > -1;
+            const isWrong = ms.wrongId === id;
+            const cls = [
+              "mo-card-btn",
+              isPlaced ? "is-placed" : "",
+              isWrong ? "is-wrong" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            return `
+              <button
+                type="button"
+                class="${cls}"
+                data-action="pick-mission-order"
+                data-item-id="${escapeHtml(id)}"
+                ${isPlaced || ms.solved ? "disabled" : ""}
+                aria-pressed="${isPlaced ? "true" : "false"}"
+                aria-invalid="${isWrong ? "true" : "false"}"
+              >
+                <span class="mo-card-emoji" aria-hidden="true">${item.emoji}</span>
+                <span class="mo-card-text">${escapeHtml(item.text)}</span>
+                ${isPlaced ? `<span class="mo-card-badge tabular-nums">${placedIdx + 1}번 ✓</span>` : ""}
+              </button>
+            `;
+          })
+          .join("");
+
+        let resultHtml = "";
+        if (ms.solved) {
+          resultHtml = `
+            <div class="mo-result is-done" role="status" aria-live="polite">
+              <div class="mo-result-copy">
+                <span class="mo-result-title">🎉 ${escapeHtml(m.completeTitle || "미션 완료!")}</span>
+                <span class="mo-result-text">${escapeHtml(m.learned)}</span>
+              </div>
+              <button type="button" class="btn btn-primary mo-next-btn" data-action="next-step">
+                ${escapeHtml(m.nextButtonLabel || "약속 보러 가기")}
+              </button>
+            </div>
           `;
-        })
-        .join("");
+        } else if (ms.statusKind === "hint") {
+          resultHtml = `
+            <div class="mo-result is-hint" role="alert" aria-live="assertive">
+              <span class="mo-result-text">💡 ${escapeHtml(m.hint)}</span>
+            </div>
+          `;
+        } else if (ms.statusKind === "step") {
+          resultHtml = `
+            <div class="mo-result is-step" role="status" aria-live="polite">
+              <span class="mo-result-text">✅ ${escapeHtml(ms.feedbackText)}</span>
+            </div>
+          `;
+        } else {
+          resultHtml = `
+            <div class="mo-result is-guide" role="status" aria-live="polite">
+              <span class="mo-result-text">👆 지금 <strong>${nextNum}번</strong>으로 할 카드를 눌러 보세요!</span>
+            </div>
+          `;
+        }
 
-      const feedbackText =
-        typeof selectedIdx === "number" && m.choices[selectedIdx]
-          ? m.choices[selectedIdx].feedback || ""
-          : "알맞은 행동을 골라 보세요.";
+        bodyHtml = `
+          <div class="mo-layout">
+            <div class="mo-head">
+              <span class="mo-tag">${escapeHtml(m.label || "미션")}</span>
+              <h2 class="mo-title">${escapeHtml(m.title)}</h2>
+            </div>
 
-      bodyHtml = `
-        <div class="mission-layout">
-          ${
-            m.image
-              ? `<div style="text-align:center;">
-                  <img src="${escapeHtml(m.image)}" alt="${escapeHtml(m.title || "상황 미션")}" style="max-height:22cqh;border-radius:12px;" data-fallback-label="미션 그림 자리" />
-                  ${renderAiCredit(m.isAiGenerated)}
-                </div>`
-              : ""
-          }
-          <p class="mission-situation">${escapeHtml(m.situation)}</p>
-          <div class="mission-choices">${choicesHtml}</div>
-          <p class="mission-feedback">${escapeHtml(feedbackText)}</p>
-        </div>
-      `;
-      const isSolved = typeof selectedIdx === "number" && m.choices[selectedIdx] && m.choices[selectedIdx].isCorrect;
-      footerHint = isSolved ? "잘했어요! 이제 약속 체크로 넘어가세요." : "상황에 맞는 답을 골라 보세요.";
-      nextLabel = "약속 체크하기";
-      nextDisabled = !isSolved;
+            <div class="mo-intro">
+              <p class="mo-situation">${escapeHtml(m.situation)}</p>
+              <p class="mo-instruction">${escapeHtml(m.instruction)}</p>
+            </div>
+
+            <div class="mo-device" aria-label="${escapeHtml(m.deviceTitle || "디벗 화면")}">
+              <div class="mo-device-bar">
+                <div class="mo-device-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+                <span class="mo-device-title">🤖 ${escapeHtml(m.deviceTitle || "AI 과학 탐구 노트")}</span>
+                <span class="mo-device-progress tabular-nums">${ms.placed.length} / ${total}</span>
+              </div>
+              <div class="mo-slots" aria-label="순서 칸">${slotsHtml}</div>
+              <div class="mo-cards">${cardsHtml}</div>
+            </div>
+
+            ${resultHtml}
+          </div>
+        `;
+        footerHint = ms.solved
+          ? "미션을 완료했어요! 위 [약속 보러 가기] 버튼을 눌러 주세요."
+          : "미션을 끝내면 약속 단계로 넘어갈 수 있어요.";
+        nextLabel = m.nextButtonLabel || "약속 보러 가기";
+        nextDisabled = !ms.solved;
+      } else {
+        const selectedIdx = state.missionSelection[value.id];
+        const choicesHtml = m.choices
+          .map((c, idx) => {
+            const isWrong = selectedIdx === idx && !c.isCorrect;
+            let cls = "mission-choice-btn";
+            if (selectedIdx === idx) {
+              cls += c.isCorrect ? " selected-correct" : " selected-wrong";
+            }
+            return `
+              <button
+                type="button"
+                class="${cls}"
+                data-action="select-mission-choice"
+                data-choice-idx="${idx}"
+                aria-invalid="${isWrong ? "true" : "false"}"
+              >${escapeHtml(c.text)}</button>
+            `;
+          })
+          .join("");
+
+        const feedbackText =
+          typeof selectedIdx === "number" && m.choices[selectedIdx]
+            ? m.choices[selectedIdx].feedback || ""
+            : "알맞은 행동을 골라 보세요.";
+
+        bodyHtml = `
+          <div class="mission-layout">
+            ${
+              m.image
+                ? `<div style="text-align:center;">
+                    <img src="${escapeHtml(m.image)}" alt="${escapeHtml(m.title || "상황 미션")}" style="max-height:22cqh;border-radius:12px;" data-fallback-label="미션 그림 자리" />
+                    ${renderAiCredit(m.isAiGenerated)}
+                  </div>`
+                : ""
+            }
+            <p class="mission-situation">${escapeHtml(m.situation)}</p>
+            <div class="mission-choices">${choicesHtml}</div>
+            <p class="mission-feedback">${escapeHtml(feedbackText)}</p>
+          </div>
+        `;
+        const isSolved = typeof selectedIdx === "number" && m.choices[selectedIdx] && m.choices[selectedIdx].isCorrect;
+        footerHint = isSolved ? "잘했어요! 이제 약속 체크로 넘어가세요." : "상황에 맞는 답을 골라 보세요.";
+        nextLabel = "약속 체크하기";
+        nextDisabled = !isSolved;
+      }
     } else if (state.activeStep === "promise") {
       const promisesHtml = value.promises
         .map((p, idx) => {
@@ -606,12 +771,16 @@
           <div class="flow-footer">
             <button type="button" class="btn btn-glass" data-action="prev-step">${prevLabel}</button>
             <span class="flow-footer-hint">${escapeHtml(footerHint)}</span>
-            <button
-              type="button"
-              class="btn btn-primary"
-              data-action="${nextAction}"
-              ${nextDisabled ? "disabled" : ""}
-            >${nextLabel}</button>
+            ${
+              state.activeStep === "mission" && value.mission && value.mission.type === "order"
+                ? `<span class="flow-footer-spacer" aria-hidden="true"></span>`
+                : `<button
+                    type="button"
+                    class="btn btn-primary"
+                    data-action="${nextAction}"
+                    ${nextDisabled ? "disabled" : ""}
+                  >${nextLabel}</button>`
+            }
           </div>
         </div>
       </section>
@@ -1470,6 +1639,7 @@
     state.collected = new Set();
     state.checkedPromises = {};
     state.missionSelection = {};
+    state.missionOrderState = {};
     state.packOpened = false;
     state.studentName = "";
     state.signatureDataUrl = "";
@@ -2228,6 +2398,42 @@
       if (idx >= 0 && idx < steps.length - 1) {
         state.activeStep = steps[idx + 1];
         render();
+      }
+    } else if (action === "pick-mission-order") {
+      const itemId = target.dataset.itemId;
+      const value = getValue(state.activeValueId);
+      if (!value || !value.mission || value.mission.type !== "order" || !itemId) return;
+      const m = value.mission;
+      const ms = getMissionOrderState(value);
+      if (ms.solved || ms.placed.includes(itemId)) return;
+
+      const expectedOrder = ms.placed.length + 1;
+      const picked = m.items.find((it) => it.id === itemId);
+      if (!picked) return;
+
+      if (picked.order === expectedOrder) {
+        ms.placed.push(itemId);
+        ms.wrongId = null;
+        if (ms.placed.length === m.items.length) {
+          ms.solved = true;
+          ms.statusKind = "done";
+          ms.feedbackText = m.learned;
+        } else {
+          ms.statusKind = "step";
+          ms.feedbackText = `${expectedOrder}번을 잘 찾았어요! 이제 ${expectedOrder + 1}번 카드를 눌러 보세요.`;
+        }
+        render();
+      } else {
+        ms.wrongId = itemId;
+        ms.statusKind = "hint";
+        ms.feedbackText = m.hint;
+        render();
+        const wrongBtn = appRoot.querySelector(`.mo-card-btn[data-item-id="${itemId}"]`);
+        if (wrongBtn) {
+          wrongBtn.classList.remove("is-shaking");
+          void wrongBtn.offsetWidth;
+          wrongBtn.classList.add("is-shaking");
+        }
       }
     } else if (action === "select-mission-choice") {
       const idx = Number(target.dataset.choiceIdx);
