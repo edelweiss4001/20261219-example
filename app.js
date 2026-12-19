@@ -16,15 +16,17 @@
 
   // 모든 상태는 브라우저 메모리에만 유지합니다. (저장·전송 없음)
   const state = {
-    screen: "start", // start | binder | value | reveal | certificate | stickers | comics
+    screen: "start", // start | binder | value | reveal | certificate | stickers | comics | missions
     activeValueId: null,
     activeStep: "description", // comic | description | mission | promise
     comicCutIndex: 0,
     comicsActiveId: null,
+    missionsActiveId: null,
     collected: new Set(),
     checkedPromises: {},
     missionSelection: {},
     missionOrderState: {},
+    missionState: {},
     packOpened: false,
     studentName: "",
     signatureDataUrl: "",
@@ -103,32 +105,84 @@
 
   function hasMission(value) {
     if (!value || !value.mission) return false;
-    if (value.mission.type === "order") {
-      return Array.isArray(value.mission.items) && value.mission.items.length > 0;
+    const m = value.mission;
+    if (["order", "dismiss", "toggle", "mask", "drop"].includes(m.type)) {
+      return Array.isArray(m.items) && m.items.length > 0;
     }
-    return Array.isArray(value.mission.choices) && value.mission.choices.length > 0;
+    return Array.isArray(m.choices) && m.choices.length > 0;
+  }
+
+  function getMissionState(value) {
+    if (!value || !value.mission) return null;
+    const m = value.mission;
+    if (!state.missionState) {
+      state.missionState = {};
+    }
+    if (!state.missionState[value.id]) {
+      if (m.type === "order") {
+        const ids = m.items.map((it) => it.id);
+        let deck;
+        if (Array.isArray(m.initialDeckOrder) && m.initialDeckOrder.length === ids.length) {
+          deck = m.initialDeckOrder.filter((id) => ids.includes(id));
+        } else {
+          deck = ids.slice().reverse();
+        }
+        state.missionState[value.id] = {
+          type: "order",
+          deck,
+          placed: [],
+          wrongId: null,
+          statusKind: "guide",
+          feedbackText: "",
+          solved: false,
+        };
+      } else if (m.type === "dismiss") {
+        state.missionState[value.id] = {
+          type: "dismiss",
+          dismissed: new Set(),
+          wrongId: null,
+          statusKind: "guide",
+          feedbackText: "",
+          solved: false,
+        };
+      } else if (m.type === "toggle") {
+        const toggles = {};
+        m.items.forEach((it) => {
+          toggles[it.id] = false;
+        });
+        state.missionState[value.id] = {
+          type: "toggle",
+          toggles,
+          wrongId: null,
+          statusKind: "guide",
+          feedbackText: "",
+          solved: false,
+        };
+      } else if (m.type === "mask") {
+        state.missionState[value.id] = {
+          type: "mask",
+          masked: new Set(),
+          wrongId: null,
+          statusKind: "guide",
+          feedbackText: "",
+          solved: false,
+        };
+      } else if (m.type === "drop") {
+        state.missionState[value.id] = {
+          type: "drop",
+          attached: new Set(),
+          wrongId: null,
+          statusKind: "guide",
+          feedbackText: "",
+          solved: false,
+        };
+      }
+    }
+    return state.missionState[value.id];
   }
 
   function getMissionOrderState(value) {
-    const m = value.mission;
-    if (!state.missionOrderState[value.id]) {
-      const ids = m.items.map((it) => it.id);
-      let deck;
-      if (Array.isArray(m.initialDeckOrder) && m.initialDeckOrder.length === ids.length) {
-        deck = m.initialDeckOrder.filter((id) => ids.includes(id));
-      } else {
-        deck = ids.slice().reverse();
-      }
-      state.missionOrderState[value.id] = {
-        deck,
-        placed: [], // 올바른 순서대로 채운 id 배열
-        wrongId: null,
-        statusKind: "guide", // guide | step | hint | done
-        feedbackText: "",
-        solved: false,
-      };
-    }
-    return state.missionOrderState[value.id];
+    return getMissionState(value);
   }
 
   function getAvailableSteps(value) {
@@ -291,12 +345,6 @@
       DATA.background && DATA.background.creditText
         ? `<p class="start-bg-credit">${escapeHtml(DATA.background.creditText)}</p>`
         : "";
-    const officeLogoHtml =
-      DATA.officeLogo && DATA.officeLogo.image
-        ? `<div class="start-office-logo">
-            <img src="${escapeHtml(DATA.officeLogo.image)}" alt="${escapeHtml(DATA.officeLogo.label || "서울특별시교육청")}" />
-          </div>`
-        : "";
 
     appRoot.innerHTML = `
       <section class="screen start-screen" aria-label="시작 화면">
@@ -323,6 +371,9 @@
             <button type="button" class="btn btn-glass btn-lg" data-action="go-comics">
               만화 모아보기
             </button>
+            <button type="button" class="btn btn-glass btn-lg" data-action="go-missions">
+              미션 모아보기
+            </button>
             <button type="button" class="btn btn-glass btn-lg" data-action="go-stickers">
               스티커 인쇄
             </button>
@@ -330,10 +381,7 @@
           <p class="privacy-line">${escapeHtml(DATA.privacyNotice)}</p>
         </div>
 
-        <div class="start-bottom-meta">
-          ${bgCredit}
-          ${officeLogoHtml}
-        </div>
+        ${bgCredit}
       </section>
     `;
 
@@ -439,6 +487,522 @@
     `;
   }
 
+  function triggerShake(selector) {
+    if (!appRoot) return;
+    const el = appRoot.querySelector(selector);
+    if (el) {
+      el.classList.remove("is-shaking");
+      void el.offsetWidth;
+      el.classList.add("is-shaking");
+    }
+  }
+
+  function attachStickerLogic(valueId, itemId) {
+    const value = getValue(valueId);
+    if (!value || !value.mission || value.mission.type !== "drop" || !itemId) return;
+    const m = value.mission;
+    const ms = getMissionState(value);
+    if (!ms || ms.solved || ms.attached.has(itemId)) return;
+
+    const item = m.items.find((it) => it.id === itemId);
+    if (!item) return;
+
+    if (item.isAccurate) {
+      ms.attached.add(itemId);
+      ms.wrongId = null;
+      const allAccurate = m.items.filter((it) => it.isAccurate);
+      const remaining = allAccurate.filter((it) => !ms.attached.has(it.id)).length;
+      if (remaining === 0) {
+        ms.solved = true;
+        ms.statusKind = "done";
+        ms.feedbackText = m.learned;
+      } else {
+        ms.statusKind = "step";
+        ms.feedbackText = `정확한 출처 딱지를 붙였어요! (남은 출처 딱지: ${remaining}개)`;
+      }
+      render();
+    } else {
+      ms.wrongId = itemId;
+      ms.statusKind = "hint";
+      ms.feedbackText = m.hint;
+      render();
+      triggerShake(`.mo-sticker-btn[data-item-id="${itemId}"]`);
+    }
+  }
+
+  function setupMissionDragAndDrop(container) {
+    if (!container) return;
+    const stickers = container.querySelectorAll(".mo-sticker-btn[draggable='true']");
+    stickers.forEach((btn) => {
+      btn.ondragstart = (ev) => {
+        const itemId = btn.dataset.itemId;
+        const valId = btn.dataset.valueId;
+        if (ev.dataTransfer && itemId) {
+          ev.dataTransfer.setData("text/plain", `${valId}::${itemId}`);
+          ev.dataTransfer.effectAllowed = "move";
+        }
+      };
+    });
+
+    const dropzones = container.querySelectorAll(".mo-slide-dropzone");
+    dropzones.forEach((dz) => {
+      dz.ondragover = (ev) => {
+        ev.preventDefault();
+        if (ev.dataTransfer) {
+          ev.dataTransfer.dropEffect = "move";
+        }
+        dz.classList.add("is-dragover");
+      };
+      dz.ondragleave = () => {
+        dz.classList.remove("is-dragover");
+      };
+      dz.ondrop = (ev) => {
+        ev.preventDefault();
+        dz.classList.remove("is-dragover");
+        if (!ev.dataTransfer) return;
+        const raw = ev.dataTransfer.getData("text/plain");
+        if (!raw) return;
+        const [valId, itemId] = raw.split("::");
+        const targetValId = valId || dz.dataset.valueId;
+        if (targetValId && itemId) {
+          attachStickerLogic(targetValId, itemId);
+        }
+      };
+    });
+  }
+
+  function renderMissionMarkup(value, isViewerMode) {
+    const m = value.mission;
+    if (!m) return "";
+    const ms = getMissionState(value);
+    if (!ms) return "";
+
+    let deviceContentHtml = "";
+    let progressBadgeText = "";
+
+    if (m.type === "order") {
+      const total = m.items.length;
+      const nextNum = ms.placed.length + 1;
+      const itemMap = {};
+      m.items.forEach((it) => {
+        itemMap[it.id] = it;
+      });
+
+      progressBadgeText = `순서 맞히기 ${ms.placed.length} / ${total}`;
+
+      const slotsHtml = m.items
+        .map((_, idx) => {
+          const slotNum = idx + 1;
+          const placedId = ms.placed[idx];
+          const placedItem = placedId ? itemMap[placedId] : null;
+          const isTarget = !ms.solved && idx === ms.placed.length;
+          const cls = [
+            "mo-slot",
+            placedItem ? "is-filled" : "",
+            isTarget ? "is-target" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          const arrow =
+            idx < total - 1
+              ? `<span class="mo-slot-arrow" aria-hidden="true">›</span>`
+              : "";
+          return `
+            <div class="${cls}" aria-label="${slotNum}단계 ${placedItem ? escapeHtml(placedItem.text) : isTarget ? "지금 고를 칸" : "빈 칸"}">
+              <span class="mo-slot-num tabular-nums">${slotNum}단계</span>
+              <span class="mo-slot-body">${
+                placedItem
+                  ? `<span class="mo-slot-emoji" aria-hidden="true">${placedItem.emoji}</span><span class="mo-slot-text-snippet">${escapeHtml(placedItem.text)}</span>`
+                  : isTarget
+                  ? `<span class="mo-slot-pick">👇 여기에</span>`
+                  : `<span class="mo-slot-empty">·</span>`
+              }</span>
+            </div>
+            ${arrow}
+          `;
+        })
+        .join("");
+
+      const cardsHtml = ms.deck
+        .map((id) => {
+          const item = itemMap[id];
+          if (!item) return "";
+          const placedIdx = ms.placed.indexOf(id);
+          const isPlaced = placedIdx > -1;
+          const isWrong = ms.wrongId === id;
+          const cls = [
+            "mo-card-btn",
+            isPlaced ? "is-placed" : "",
+            isWrong ? "is-wrong" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          return `
+            <button
+              type="button"
+              class="${cls}"
+              data-action="pick-mission-order"
+              data-value-id="${escapeHtml(value.id)}"
+              data-item-id="${escapeHtml(id)}"
+              ${isPlaced || ms.solved ? "disabled" : ""}
+              aria-pressed="${isPlaced ? "true" : "false"}"
+              aria-invalid="${isWrong ? "true" : "false"}"
+            >
+              <span class="mo-card-emoji" aria-hidden="true">${item.emoji}</span>
+              <span class="mo-card-text">${escapeHtml(item.text)}</span>
+              ${isPlaced ? `<span class="mo-card-badge tabular-nums">${placedIdx + 1}단계 완료 ✓</span>` : ""}
+            </button>
+          `;
+        })
+        .join("");
+
+      deviceContentHtml = `
+        <div class="mo-order-body">
+          <div class="mo-slots-label">📌 탐구 순서 트랙</div>
+          <div class="mo-slots" aria-label="순서 칸">${slotsHtml}</div>
+          <div class="mo-cards-label">👇 알맞은 순서대로 카드를 눌러 보세요</div>
+          <div class="mo-cards">${cardsHtml}</div>
+        </div>
+      `;
+    } else if (m.type === "dismiss") {
+      const dismissibleItems = m.items.filter((it) => it.shouldDismiss);
+      const totalToDismiss = dismissibleItems.length;
+      const dismissedCount = Array.from(ms.dismissed).filter((id) =>
+        dismissibleItems.some((it) => it.id === id)
+      ).length;
+
+      progressBadgeText = `닫은 알림 ${dismissedCount} / ${totalToDismiss}`;
+
+      const notifsHtml = m.items
+        .map((it) => {
+          const isDismissed = ms.dismissed.has(it.id);
+          const isWrong = ms.wrongId === it.id;
+          const cls = [
+            "mo-notif-item",
+            isDismissed ? "is-dismissed" : "",
+            isWrong ? "is-wrong is-shaking" : "",
+            !it.shouldDismiss ? "is-study" : "is-distraction",
+          ]
+            .filter(Boolean)
+            .join(" ");
+
+          return `
+            <div class="${cls}" data-item-id="${escapeHtml(it.id)}">
+              <div class="mo-notif-icon-wrap" aria-hidden="true">
+                <span class="mo-notif-emoji">${it.emoji}</span>
+              </div>
+              <div class="mo-notif-content">
+                <div class="mo-notif-meta">
+                  <span class="mo-notif-app">${escapeHtml(it.app)}</span>
+                  <span class="mo-notif-time">${!it.shouldDismiss ? "수업 중 유지" : "방금 전"}</span>
+                </div>
+                <div class="mo-notif-text">${escapeHtml(it.text)}</div>
+              </div>
+              <div class="mo-notif-action">
+                ${
+                  isDismissed
+                    ? `<span class="mo-notif-badge-done">✓ 닫음 완료</span>`
+                    : `<button
+                        type="button"
+                        class="mo-notif-dismiss-btn"
+                        data-action="dismiss-mission-item"
+                        data-value-id="${escapeHtml(value.id)}"
+                        data-item-id="${escapeHtml(it.id)}"
+                        ${ms.solved ? "disabled" : ""}
+                        aria-label="${escapeHtml(it.app)} 알림 닫기"
+                      >
+                        <span aria-hidden="true">✕</span> 닫기
+                      </button>`
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      deviceContentHtml = `
+        <div class="mo-dismiss-body">
+          <div class="mo-notif-tray-head">
+            <span class="mo-notif-tray-title">📱 디벗 알림 센터 (수학 4학년 '분수' 시간)</span>
+            <span class="mo-notif-tray-sub">수업 목표와 무관한 알림만 닫아주세요</span>
+          </div>
+          <div class="mo-notif-list">${notifsHtml}</div>
+        </div>
+      `;
+    } else if (m.type === "toggle") {
+      const goodItems = m.items.filter((it) => it.shouldBeOn);
+      const turnedOnGoodCount = goodItems.filter((it) => ms.toggles[it.id]).length;
+      progressBadgeText = `배려 설정 ${turnedOnGoodCount} / ${goodItems.length}`;
+
+      const toggleRowsHtml = m.items
+        .map((it) => {
+          const isOn = Boolean(ms.toggles[it.id]);
+          const isWrong = ms.wrongId === it.id;
+          const cls = [
+            "mo-toggle-row",
+            isOn ? "is-active" : "",
+            isWrong ? "is-wrong is-shaking" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+
+          return `
+            <div class="${cls}">
+              <div class="mo-toggle-icon" aria-hidden="true">${it.emoji}</div>
+              <div class="mo-toggle-text-wrap">
+                <span class="mo-toggle-name">${escapeHtml(it.name)}</span>
+                <span class="mo-toggle-desc">${escapeHtml(it.desc)}</span>
+              </div>
+              <div class="mo-toggle-control">
+                <button
+                  type="button"
+                  class="mo-switch-btn ${isOn ? "is-on" : ""}"
+                  data-action="toggle-mission-item"
+                  data-value-id="${escapeHtml(value.id)}"
+                  data-item-id="${escapeHtml(it.id)}"
+                  ${ms.solved ? "disabled" : ""}
+                  role="switch"
+                  aria-checked="${isOn ? "true" : "false"}"
+                  aria-label="${escapeHtml(it.name)} ${isOn ? "켜짐" : "꺼짐"}"
+                >
+                  <span class="mo-switch-track">
+                    <span class="mo-switch-thumb"></span>
+                  </span>
+                  <span class="mo-switch-label">${isOn ? "ON" : "OFF"}</span>
+                </button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      deviceContentHtml = `
+        <div class="mo-toggle-body">
+          <div class="mo-toggle-menu-head">
+            <span class="mo-toggle-menu-title">👥 모둠 읽기 접근성 설정 목록</span>
+            <span class="mo-toggle-menu-sub">짝과 함께 배울 수 있도록 필요한 설정만 켜주세요</span>
+          </div>
+          <div class="mo-toggle-list">${toggleRowsHtml}</div>
+        </div>
+      `;
+    } else if (m.type === "mask") {
+      const sensitiveItems = m.items.filter((it) => it.shouldMask);
+      const maskedCount = Array.from(ms.masked).filter((id) =>
+        sensitiveItems.some((it) => it.id === id)
+      ).length;
+      progressBadgeText = `가린 개인정보 ${maskedCount} / ${sensitiveItems.length}`;
+
+      const tagsHtml = m.items
+        .map((it) => {
+          const isMasked = ms.masked.has(it.id);
+          const isWrong = ms.wrongId === it.id;
+          const cls = [
+            "mo-photo-tag",
+            isMasked ? "is-masked" : "",
+            isWrong ? "is-wrong is-shaking" : "",
+            it.shouldMask ? "is-sensitive" : "is-safe",
+          ]
+            .filter(Boolean)
+            .join(" ");
+
+          return `
+            <div class="${cls}" data-item-id="${escapeHtml(it.id)}">
+              <div class="mo-tag-icon" aria-hidden="true">${it.emoji}</div>
+              <div class="mo-tag-content">
+                <span class="mo-tag-category">${escapeHtml(it.category)}</span>
+                <span class="mo-tag-title">${escapeHtml(it.text)}</span>
+              </div>
+              <div class="mo-tag-action">
+                ${
+                  isMasked
+                    ? `<span class="mo-shield-badge">🛡️ 가림 완료</span>`
+                    : `<button
+                        type="button"
+                        class="mo-mask-btn"
+                        data-action="mask-mission-item"
+                        data-value-id="${escapeHtml(value.id)}"
+                        data-item-id="${escapeHtml(it.id)}"
+                        ${ms.solved ? "disabled" : ""}
+                        aria-label="${escapeHtml(it.text)} 가리기"
+                      >
+                        👉 가리기
+                      </button>`
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+
+      deviceContentHtml = `
+        <div class="mo-mask-body">
+          <div class="mo-photo-preview-card">
+            <div class="mo-photo-bar">
+              <span class="mo-photo-name">📷 2026_현장체험_종이로봇모둠작품.jpg</span>
+              <span class="mo-photo-sub">게시판 등록 전 개인정보 검사 중</span>
+            </div>
+            <div class="mo-photo-tags-grid">${tagsHtml}</div>
+          </div>
+        </div>
+      `;
+    } else if (m.type === "drop") {
+      const accurateItems = m.items.filter((it) => it.isAccurate);
+      const attachedCount = Array.from(ms.attached).filter((id) =>
+        accurateItems.some((it) => it.id === id)
+      ).length;
+      progressBadgeText = `붙인 출처 딱지 ${attachedCount} / ${accurateItems.length}`;
+
+      const attachedHtml = Array.from(ms.attached)
+        .map((id) => {
+          const item = m.items.find((it) => it.id === id);
+          if (!item) return "";
+          return `
+            <span class="mo-slide-attached-chip">
+              <span class="mo-chip-emoji">${item.emoji}</span>
+              <span class="mo-chip-text">${escapeHtml(item.text)}</span>
+              <span class="mo-chip-check">✓</span>
+            </span>
+          `;
+        })
+        .join("");
+
+      const stickersHtml = m.items
+        .map((it) => {
+          const isAttached = ms.attached.has(it.id);
+          const isWrong = ms.wrongId === it.id;
+          const cls = [
+            "mo-sticker-btn",
+            isAttached ? "is-attached" : "",
+            isWrong ? "is-wrong" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+
+          return `
+            <button
+              type="button"
+              class="${cls}"
+              draggable="${isAttached || ms.solved ? "false" : "true"}"
+              data-action="attach-mission-sticker"
+              data-value-id="${escapeHtml(value.id)}"
+              data-item-id="${escapeHtml(it.id)}"
+              ${isAttached || ms.solved ? "disabled" : ""}
+              aria-pressed="${isAttached ? "true" : "false"}"
+              aria-invalid="${isWrong ? "true" : "false"}"
+            >
+              <span class="mo-sticker-pin">📌</span>
+              <span class="mo-sticker-emoji">${it.emoji}</span>
+              <span class="mo-sticker-text">${escapeHtml(item.text)}</span>
+              ${isAttached ? `<span class="mo-sticker-badge">부착 완료 ✓</span>` : ""}
+            </button>
+          `;
+        })
+        .join("");
+
+      deviceContentHtml = `
+        <div class="mo-drop-body">
+          <div class="mo-slide-card">
+            <div class="mo-slide-header">
+              <span class="mo-slide-tag">슬라이드 1 / 1</span>
+              <h3 class="mo-slide-title">${escapeHtml(m.slideSubject || "우리 고장의 문화유산 탐구")}</h3>
+            </div>
+            <p class="mo-slide-text">${escapeHtml(m.slideSnippet || "풍납동 토성과 백제 유물을 박물관 누리집 및 교과서를 참고하여 모둠원과 조사하였습니다.")}</p>
+            <div class="mo-slide-dropzone ${ms.attached.size > 0 ? "has-items" : ""}" data-dropzone="slide" data-value-id="${escapeHtml(value.id)}" aria-label="출처 딱지 부착 칸">
+              <div class="mo-dropzone-header">
+                <span class="mo-dropzone-title">📌 [출처·도움받은 곳]</span>
+                <span class="mo-dropzone-prompt">정확한 딱지를 여기에 끌어놓거나 아래에서 눌러서 붙이세요</span>
+              </div>
+              <div class="mo-dropzone-chips">
+                ${attachedHtml || `<span class="mo-dropzone-empty">아직 붙인 출처 딱지가 없어요</span>`}
+              </div>
+            </div>
+          </div>
+
+          <div class="mo-sticker-tray">
+            <div class="mo-sticker-tray-label">🏷️ 출처 딱지함 (정직하고 구체적인 출처만 붙여보세요)</div>
+            <div class="mo-sticker-list">${stickersHtml}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    // 결과 알림창 (Result Box)
+    let resultHtml = "";
+    if (ms.solved) {
+      resultHtml = `
+        <div class="mo-result is-done" role="status" aria-live="polite">
+          <div class="mo-result-copy">
+            <span class="mo-result-title">🎉 ${escapeHtml(m.completeTitle || "미션 완료!")}</span>
+            <span class="mo-result-text">${escapeHtml(m.learned)}</span>
+          </div>
+          ${
+            isViewerMode
+              ? `<button type="button" class="btn btn-primary mo-next-btn" data-action="close-mission-viewer">목록으로 돌아가기 ›</button>`
+              : `<button type="button" class="btn btn-primary mo-next-btn" data-action="next-step">${escapeHtml(m.nextButtonLabel || "약속 보러 가기 ›")}</button>`
+          }
+        </div>
+      `;
+    } else if (ms.statusKind === "hint") {
+      resultHtml = `
+        <div class="mo-result is-hint" role="alert" aria-live="assertive">
+          <span class="mo-result-text">💡 ${escapeHtml(ms.feedbackText || m.hint)}</span>
+        </div>
+      `;
+    } else if (ms.statusKind === "step") {
+      resultHtml = `
+        <div class="mo-result is-step" role="status" aria-live="polite">
+          <span class="mo-result-text">✅ ${escapeHtml(ms.feedbackText)}</span>
+        </div>
+      `;
+    } else {
+      let guidePrompt = "👆 디벗 화면에서 알맞은 조작을 직접 해 보세요!";
+      if (m.type === "order") guidePrompt = `👆 지금 <strong>${ms.placed.length + 1}단계</strong>로 할 카드를 눌러 보세요!`;
+      else if (m.type === "dismiss") guidePrompt = "👆 수학 공부와 상관없는 방해 알림만 <strong>✕ 닫기</strong>를 눌러 닫아요!";
+      else if (m.type === "toggle") guidePrompt = "👆 모둠 친구 모두에게 도움이 되는 배려 설정만 <strong>ON</strong>으로 켜요!";
+      else if (m.type === "mask") guidePrompt = "👆 이름, 비밀번호, 집 위치 등 <strong>개인정보</strong> 부분만 눌러 가려요!";
+      else if (m.type === "drop") guidePrompt = "👆 출처 딱지를 <strong>눌러서 붙이거나</strong> 슬라이드로 <strong>끌어다 놓으세요</strong>!";
+
+      resultHtml = `
+        <div class="mo-result is-guide" role="status" aria-live="polite">
+          <span class="mo-result-text">${guidePrompt}</span>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="mo-layout" style="--value-color:${escapeHtml(value.color)};--value-glow:${escapeHtml(value.glow)};--value-soft:${escapeHtml(value.colorSoft)};">
+        <div class="mo-head">
+          <span class="mo-tag">${escapeHtml(m.label || "미션")}</span>
+          <h2 class="mo-title">${escapeHtml(m.title)}</h2>
+        </div>
+
+        <div class="mo-intro">
+          <div class="mo-situation-pill">
+            <span class="mo-situation-dot">📍</span>
+            <span class="mo-situation-text">${escapeHtml(m.situation)}</span>
+          </div>
+          <div class="mo-instruction-box">
+            <span class="mo-instruction-tag">지시</span>
+            <p class="mo-instruction">${escapeHtml(m.instruction)}</p>
+          </div>
+        </div>
+
+        <div class="mo-device" aria-label="${escapeHtml(m.deviceTitle || "디벗 화면")}">
+          <div class="mo-device-bar">
+            <div class="mo-device-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="mo-device-title">${escapeHtml(m.deviceTitle || "디벗 화면")}</span>
+            <span class="mo-device-progress tabular-nums">${escapeHtml(progressBadgeText)}</span>
+          </div>
+          <div class="mo-device-content-scroll">
+            ${deviceContentHtml}
+          </div>
+        </div>
+
+        ${resultHtml}
+      </div>
+    `;
+  }
+
   function renderValueScreen() {
     const value = getValue(state.activeValueId);
     if (!value) {
@@ -523,184 +1087,13 @@
         : "설명을 확인한 뒤 약속 체크로 넘어가세요.";
       nextLabel = hasMission(value) ? "미션 보기" : "약속 체크하기";
     } else if (state.activeStep === "mission") {
-      const m = value.mission;
-      if (m.type === "order") {
-        const ms = getMissionOrderState(value);
-        const total = m.items.length;
-        const nextNum = ms.placed.length + 1;
-        const itemMap = {};
-        m.items.forEach((it) => {
-          itemMap[it.id] = it;
-        });
-
-        const slotsHtml = m.items
-          .map((_, idx) => {
-            const slotNum = idx + 1;
-            const placedId = ms.placed[idx];
-            const placedItem = placedId ? itemMap[placedId] : null;
-            const isTarget = !ms.solved && idx === ms.placed.length;
-            const cls = [
-              "mo-slot",
-              placedItem ? "is-filled" : "",
-              isTarget ? "is-target" : "",
-            ]
-              .filter(Boolean)
-              .join(" ");
-            const arrow =
-              idx < total - 1
-                ? `<span class="mo-slot-arrow" aria-hidden="true">›</span>`
-                : "";
-            return `
-              <div class="${cls}" aria-label="${slotNum}번 ${placedItem ? escapeHtml(placedItem.text) : isTarget ? "지금 고를 칸" : "빈 칸"}">
-                <span class="mo-slot-num tabular-nums">${slotNum}번</span>
-                <span class="mo-slot-body">${placedItem ? `<span class="mo-slot-emoji" aria-hidden="true">${placedItem.emoji}</span>` : isTarget ? `<span class="mo-slot-pick">여기에</span>` : `<span class="mo-slot-empty">·</span>`}</span>
-              </div>
-              ${arrow}
-            `;
-          })
-          .join("");
-
-        const cardsHtml = ms.deck
-          .map((id) => {
-            const item = itemMap[id];
-            if (!item) return "";
-            const placedIdx = ms.placed.indexOf(id);
-            const isPlaced = placedIdx > -1;
-            const isWrong = ms.wrongId === id;
-            const cls = [
-              "mo-card-btn",
-              isPlaced ? "is-placed" : "",
-              isWrong ? "is-wrong" : "",
-            ]
-              .filter(Boolean)
-              .join(" ");
-            return `
-              <button
-                type="button"
-                class="${cls}"
-                data-action="pick-mission-order"
-                data-item-id="${escapeHtml(id)}"
-                ${isPlaced || ms.solved ? "disabled" : ""}
-                aria-pressed="${isPlaced ? "true" : "false"}"
-                aria-invalid="${isWrong ? "true" : "false"}"
-              >
-                <span class="mo-card-emoji" aria-hidden="true">${item.emoji}</span>
-                <span class="mo-card-text">${escapeHtml(item.text)}</span>
-                ${isPlaced ? `<span class="mo-card-badge tabular-nums">${placedIdx + 1}번 ✓</span>` : ""}
-              </button>
-            `;
-          })
-          .join("");
-
-        let resultHtml = "";
-        if (ms.solved) {
-          resultHtml = `
-            <div class="mo-result is-done" role="status" aria-live="polite">
-              <div class="mo-result-copy">
-                <span class="mo-result-title">🎉 ${escapeHtml(m.completeTitle || "미션 완료!")}</span>
-                <span class="mo-result-text">${escapeHtml(m.learned)}</span>
-              </div>
-              <button type="button" class="btn btn-primary mo-next-btn" data-action="next-step">
-                ${escapeHtml(m.nextButtonLabel || "약속 보러 가기")}
-              </button>
-            </div>
-          `;
-        } else if (ms.statusKind === "hint") {
-          resultHtml = `
-            <div class="mo-result is-hint" role="alert" aria-live="assertive">
-              <span class="mo-result-text">💡 ${escapeHtml(m.hint)}</span>
-            </div>
-          `;
-        } else if (ms.statusKind === "step") {
-          resultHtml = `
-            <div class="mo-result is-step" role="status" aria-live="polite">
-              <span class="mo-result-text">✅ ${escapeHtml(ms.feedbackText)}</span>
-            </div>
-          `;
-        } else {
-          resultHtml = `
-            <div class="mo-result is-guide" role="status" aria-live="polite">
-              <span class="mo-result-text">👆 지금 <strong>${nextNum}번</strong>으로 할 카드를 눌러 보세요!</span>
-            </div>
-          `;
-        }
-
-        bodyHtml = `
-          <div class="mo-layout">
-            <div class="mo-head">
-              <span class="mo-tag">${escapeHtml(m.label || "미션")}</span>
-              <h2 class="mo-title">${escapeHtml(m.title)}</h2>
-            </div>
-
-            <div class="mo-intro">
-              <p class="mo-situation">${escapeHtml(m.situation)}</p>
-              <p class="mo-instruction">${escapeHtml(m.instruction)}</p>
-            </div>
-
-            <div class="mo-device" aria-label="${escapeHtml(m.deviceTitle || "디벗 화면")}">
-              <div class="mo-device-bar">
-                <div class="mo-device-dots" aria-hidden="true"><span></span><span></span><span></span></div>
-                <span class="mo-device-title">🤖 ${escapeHtml(m.deviceTitle || "AI 과학 탐구 노트")}</span>
-                <span class="mo-device-progress tabular-nums">${ms.placed.length} / ${total}</span>
-              </div>
-              <div class="mo-slots" aria-label="순서 칸">${slotsHtml}</div>
-              <div class="mo-cards">${cardsHtml}</div>
-            </div>
-
-            ${resultHtml}
-          </div>
-        `;
-        footerHint = ms.solved
-          ? "미션을 완료했어요! 위 [약속 보러 가기] 버튼을 눌러 주세요."
-          : "미션을 끝내면 약속 단계로 넘어갈 수 있어요.";
-        nextLabel = m.nextButtonLabel || "약속 보러 가기";
-        nextDisabled = !ms.solved;
-      } else {
-        const selectedIdx = state.missionSelection[value.id];
-        const choicesHtml = m.choices
-          .map((c, idx) => {
-            const isWrong = selectedIdx === idx && !c.isCorrect;
-            let cls = "mission-choice-btn";
-            if (selectedIdx === idx) {
-              cls += c.isCorrect ? " selected-correct" : " selected-wrong";
-            }
-            return `
-              <button
-                type="button"
-                class="${cls}"
-                data-action="select-mission-choice"
-                data-choice-idx="${idx}"
-                aria-invalid="${isWrong ? "true" : "false"}"
-              >${escapeHtml(c.text)}</button>
-            `;
-          })
-          .join("");
-
-        const feedbackText =
-          typeof selectedIdx === "number" && m.choices[selectedIdx]
-            ? m.choices[selectedIdx].feedback || ""
-            : "알맞은 행동을 골라 보세요.";
-
-        bodyHtml = `
-          <div class="mission-layout">
-            ${
-              m.image
-                ? `<div style="text-align:center;">
-                    <img src="${escapeHtml(m.image)}" alt="${escapeHtml(m.title || "상황 미션")}" style="max-height:22cqh;border-radius:12px;" data-fallback-label="미션 그림 자리" />
-                    ${renderAiCredit(m.isAiGenerated)}
-                  </div>`
-                : ""
-            }
-            <p class="mission-situation">${escapeHtml(m.situation)}</p>
-            <div class="mission-choices">${choicesHtml}</div>
-            <p class="mission-feedback">${escapeHtml(feedbackText)}</p>
-          </div>
-        `;
-        const isSolved = typeof selectedIdx === "number" && m.choices[selectedIdx] && m.choices[selectedIdx].isCorrect;
-        footerHint = isSolved ? "잘했어요! 이제 약속 체크로 넘어가세요." : "상황에 맞는 답을 골라 보세요.";
-        nextLabel = "약속 체크하기";
-        nextDisabled = !isSolved;
-      }
+      const ms = getMissionState(value);
+      bodyHtml = renderMissionMarkup(value, false);
+      footerHint = ms && ms.solved
+        ? "미션을 완료했어요! 위 [약속 보러 가기] 버튼을 눌러 주세요."
+        : "미션을 끝내면 약속 단계로 넘어갈 수 있어요.";
+      nextLabel = (value.mission && value.mission.nextButtonLabel) || "약속 보러 가기";
+      nextDisabled = !ms || !ms.solved;
     } else if (state.activeStep === "promise") {
       const promisesHtml = value.promises
         .map((p, idx) => {
@@ -772,7 +1165,7 @@
             <button type="button" class="btn btn-glass" data-action="prev-step">${prevLabel}</button>
             <span class="flow-footer-hint">${escapeHtml(footerHint)}</span>
             ${
-              state.activeStep === "mission" && value.mission && value.mission.type === "order"
+              state.activeStep === "mission"
                 ? `<span class="flow-footer-spacer" aria-hidden="true"></span>`
                 : `<button
                     type="button"
@@ -787,6 +1180,9 @@
     `;
 
     attachImageFallbacks(appRoot);
+    if (state.activeStep === "mission") {
+      setupMissionDragAndDrop(appRoot);
+    }
   }
 
   // ── 7. 배지 획득 연출 (카드 팩 개봉 → 뒤집기 + 무지개 광택) ──
@@ -1640,6 +2036,8 @@
     state.checkedPromises = {};
     state.missionSelection = {};
     state.missionOrderState = {};
+    state.missionState = {};
+    state.missionsActiveId = null;
     state.packOpened = false;
     state.studentName = "";
     state.signatureDataUrl = "";
@@ -2163,6 +2561,88 @@
         </div>
       </section>
     `;
+  }
+
+  function renderMissionsScreen() {
+    const activeValue = state.missionsActiveId ? getValue(state.missionsActiveId) : null;
+
+    if (activeValue && hasMission(activeValue)) {
+      appRoot.innerHTML = `
+        <section class="screen missions-screen" aria-label="${escapeHtml(activeValue.name)} 상황 미션 체험">
+          <header class="missions-header-bar glass-panel">
+            <div class="missions-header-left">
+              <button type="button" class="btn btn-glass" data-action="close-mission-viewer">목록으로</button>
+              <button type="button" class="btn btn-glass" data-action="go-start">처음으로</button>
+              <div class="missions-header-titles">
+                <h1 class="display-title missions-heading">${escapeHtml(activeValue.name)} 상황 미션</h1>
+                <p class="missions-sub">다섯 미션을 자유롭게 해 보는 화면이에요. 학생 진행(배지)에는 영향을 주지 않아요.</p>
+              </div>
+            </div>
+          </header>
+
+          <div class="missions-viewer-body glass-panel-strong">
+            ${renderMissionMarkup(activeValue, true)}
+          </div>
+        </section>
+      `;
+      attachImageFallbacks(appRoot);
+      setupMissionDragAndDrop(appRoot);
+      return;
+    }
+
+    const cardsHtml = DATA.values
+      .filter((v) => hasMission(v))
+      .map((val) => {
+        const m = val.mission;
+        let typeBadge = "미션";
+        if (m.type === "order") typeBadge = "순서 맞히기";
+        else if (m.type === "dismiss") typeBadge = "알림 닫기";
+        else if (m.type === "toggle") typeBadge = "설정 켜기";
+        else if (m.type === "mask") typeBadge = "찾아 가리기";
+        else if (m.type === "drop") typeBadge = "딱지 붙이기";
+
+        return `
+          <button
+            type="button"
+            class="mission-card"
+            data-action="open-mission-viewer"
+            data-value-id="${escapeHtml(val.id)}"
+            style="--mission-soft:${escapeHtml(val.colorSoft)};--mission-border:${escapeHtml(val.borderPrism)};--mission-glow:${escapeHtml(val.glow)};--val-color:${escapeHtml(val.color)};"
+            aria-label="${escapeHtml(val.name)} 상황 미션 바로 해보기"
+          >
+            <div class="mission-card-top">
+              <span class="mission-card-meta tabular-nums">${escapeHtml(val.cardTag)}</span>
+              <span class="mission-card-type">${escapeHtml(typeBadge)}</span>
+            </div>
+            <div class="mission-card-thumb">
+              <img src="${escapeHtml(val.badge.image)}" alt="${escapeHtml(val.name)} 배지" data-fallback-label="${escapeHtml(val.name)}" />
+            </div>
+            <div class="mission-card-val-name">${escapeHtml(val.name)}</div>
+            <div class="mission-card-title">${escapeHtml(m.title)}</div>
+            <span class="mission-card-cta">미션 해보기</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    appRoot.innerHTML = `
+      <section class="screen missions-screen" aria-label="상황 미션 모아보기">
+        <header class="missions-header-bar glass-panel">
+          <div class="missions-header-left">
+            <button type="button" class="btn btn-glass" data-action="go-start">처음으로</button>
+            <div class="missions-header-titles">
+              <h1 class="display-title missions-heading">상황 미션 모아보기</h1>
+              <p class="missions-sub">5대 핵심 가치의 디벗 상황 미션을 골라 바로 해 볼 수 있어요. 학생 진행(배지)에는 영향을 주지 않아요.</p>
+            </div>
+          </div>
+        </header>
+
+        <div class="missions-gallery-body glass-panel-strong">
+          <div class="missions-grid">${cardsHtml}</div>
+          <p class="missions-gallery-foot">디벗에서 실제로 마주치는 알림, 설정, 사진, 발표 슬라이드 속 올바른 행동을 직접 연습해요.</p>
+        </div>
+      </section>
+    `;
     attachImageFallbacks(appRoot);
   }
 
@@ -2332,6 +2812,8 @@
       if (state.comicsActiveId) {
         startComicAutoPlay();
       }
+    } else if (state.screen === "missions") {
+      renderMissionsScreen();
     }
     renderModal();
   }
@@ -2401,10 +2883,11 @@
       }
     } else if (action === "pick-mission-order") {
       const itemId = target.dataset.itemId;
-      const value = getValue(state.activeValueId);
+      const valId = target.dataset.valueId || state.activeValueId || state.missionsActiveId;
+      const value = getValue(valId);
       if (!value || !value.mission || value.mission.type !== "order" || !itemId) return;
       const m = value.mission;
-      const ms = getMissionOrderState(value);
+      const ms = getMissionState(value);
       if (ms.solved || ms.placed.includes(itemId)) return;
 
       const expectedOrder = ms.placed.length + 1;
@@ -2420,7 +2903,7 @@
           ms.feedbackText = m.learned;
         } else {
           ms.statusKind = "step";
-          ms.feedbackText = `${expectedOrder}번을 잘 찾았어요! 이제 ${expectedOrder + 1}번 카드를 눌러 보세요.`;
+          ms.feedbackText = `${expectedOrder}단계를 잘 찾았어요! 다음 ${expectedOrder + 1}단계 카드를 눌러 보세요.`;
         }
         render();
       } else {
@@ -2428,29 +2911,132 @@
         ms.statusKind = "hint";
         ms.feedbackText = m.hint;
         render();
-        const wrongBtn = appRoot.querySelector(`.mo-card-btn[data-item-id="${itemId}"]`);
-        if (wrongBtn) {
-          wrongBtn.classList.remove("is-shaking");
-          void wrongBtn.offsetWidth;
-          wrongBtn.classList.add("is-shaking");
-        }
+        triggerShake(`.mo-card-btn[data-item-id="${itemId}"]`);
       }
-    } else if (action === "select-mission-choice") {
-      const idx = Number(target.dataset.choiceIdx);
-      if (state.activeValueId && !Number.isNaN(idx)) {
-        const value = getValue(state.activeValueId);
-        const choice = value && value.mission && value.mission.choices && value.mission.choices[idx];
-        state.missionSelection[state.activeValueId] = idx;
+    } else if (action === "dismiss-mission-item") {
+      const itemId = target.dataset.itemId;
+      const valId = target.dataset.valueId || state.activeValueId || state.missionsActiveId;
+      const value = getValue(valId);
+      if (!value || !value.mission || value.mission.type !== "dismiss" || !itemId) return;
+      const m = value.mission;
+      const ms = getMissionState(value);
+      if (ms.solved) return;
+
+      const item = m.items.find((it) => it.id === itemId);
+      if (!item) return;
+
+      if (item.shouldDismiss) {
+        ms.dismissed.add(itemId);
+        ms.wrongId = null;
+        const allDismissible = m.items.filter((it) => it.shouldDismiss);
+        const remaining = allDismissible.filter((it) => !ms.dismissed.has(it.id)).length;
+        if (remaining === 0) {
+          ms.solved = true;
+          ms.statusKind = "done";
+          ms.feedbackText = m.learned;
+        } else {
+          ms.statusKind = "step";
+          ms.feedbackText = `방해 알림을 닫았어요! (남은 방해 알림: ${remaining}개)`;
+        }
         render();
-        if (choice && !choice.isCorrect) {
-          const wrongBtn = appRoot.querySelector(`.mission-choice-btn[data-choice-idx="${idx}"]`);
-          if (wrongBtn) {
-            wrongBtn.classList.remove("is-shaking");
-            void wrongBtn.offsetWidth;
-            wrongBtn.classList.add("is-shaking");
-          }
-        }
+      } else {
+        ms.wrongId = itemId;
+        ms.statusKind = "hint";
+        ms.feedbackText = m.hint;
+        render();
+        triggerShake(`.mo-notif-item[data-item-id="${itemId}"]`);
       }
+    } else if (action === "toggle-mission-item") {
+      const itemId = target.dataset.itemId;
+      const valId = target.dataset.valueId || state.activeValueId || state.missionsActiveId;
+      const value = getValue(valId);
+      if (!value || !value.mission || value.mission.type !== "toggle" || !itemId) return;
+      const m = value.mission;
+      const ms = getMissionState(value);
+      if (ms.solved) return;
+
+      const item = m.items.find((it) => it.id === itemId);
+      if (!item) return;
+
+      const nextState = !ms.toggles[itemId];
+      ms.toggles[itemId] = nextState;
+
+      if (nextState) {
+        if (item.shouldBeOn) {
+          ms.wrongId = null;
+          const allGood = m.items.filter((it) => it.shouldBeOn);
+          const allBad = m.items.filter((it) => !it.shouldBeOn);
+          const goodAllOn = allGood.every((it) => ms.toggles[it.id]);
+          const badAllOff = allBad.every((it) => !ms.toggles[it.id]);
+          if (goodAllOn && badAllOff) {
+            ms.solved = true;
+            ms.statusKind = "done";
+            ms.feedbackText = m.learned;
+          } else {
+            ms.statusKind = "step";
+            const remain = allGood.filter((it) => !ms.toggles[it.id]).length;
+            ms.feedbackText = `좋은 배려 설정이에요! (남은 배려 설정: ${remain}개)`;
+          }
+          render();
+        } else {
+          ms.wrongId = itemId;
+          ms.statusKind = "hint";
+          ms.feedbackText = m.hint;
+          render();
+          triggerShake(`.mo-toggle-row [data-item-id="${itemId}"]`);
+        }
+      } else {
+        ms.wrongId = null;
+        const allGood = m.items.filter((it) => it.shouldBeOn);
+        const allBad = m.items.filter((it) => !it.shouldBeOn);
+        const goodAllOn = allGood.every((it) => ms.toggles[it.id]);
+        const badAllOff = allBad.every((it) => !ms.toggles[it.id]);
+        if (goodAllOn && badAllOff) {
+          ms.solved = true;
+          ms.statusKind = "done";
+          ms.feedbackText = m.learned;
+        } else {
+          ms.statusKind = "guide";
+        }
+        render();
+      }
+    } else if (action === "mask-mission-item") {
+      const itemId = target.dataset.itemId;
+      const valId = target.dataset.valueId || state.activeValueId || state.missionsActiveId;
+      const value = getValue(valId);
+      if (!value || !value.mission || value.mission.type !== "mask" || !itemId) return;
+      const m = value.mission;
+      const ms = getMissionState(value);
+      if (ms.solved) return;
+
+      const item = m.items.find((it) => it.id === itemId);
+      if (!item) return;
+
+      if (item.shouldMask) {
+        ms.masked.add(itemId);
+        ms.wrongId = null;
+        const allSensitive = m.items.filter((it) => it.shouldMask);
+        const remaining = allSensitive.filter((it) => !ms.masked.has(it.id)).length;
+        if (remaining === 0) {
+          ms.solved = true;
+          ms.statusKind = "done";
+          ms.feedbackText = m.learned;
+        } else {
+          ms.statusKind = "step";
+          ms.feedbackText = `개인정보를 안전하게 가렸어요! (남은 개인정보: ${remaining}개)`;
+        }
+        render();
+      } else {
+        ms.wrongId = itemId;
+        ms.statusKind = "hint";
+        ms.feedbackText = m.hint;
+        render();
+        triggerShake(`.mo-photo-tag[data-item-id="${itemId}"]`);
+      }
+    } else if (action === "attach-mission-sticker") {
+      const itemId = target.dataset.itemId;
+      const valId = target.dataset.valueId || state.activeValueId || state.missionsActiveId;
+      attachStickerLogic(valId, itemId);
     } else if (action === "toggle-promise") {
       const idx = Number(target.dataset.promiseIdx);
       if (!state.activeValueId || Number.isNaN(idx)) return;
@@ -2496,6 +3082,24 @@
       clearComicTimer();
       state.comicsActiveId = null;
       state.comicCutIndex = 0;
+      render();
+    } else if (action === "go-missions") {
+      clearComicTimer();
+      state.missionsActiveId = null;
+      state.screen = "missions";
+      render();
+    } else if (action === "open-mission-viewer") {
+      const valueId = target.dataset.valueId;
+      const value = getValue(valueId);
+      if (!value || !hasMission(value)) return;
+      clearComicTimer();
+      state.missionsActiveId = value.id;
+      state.screen = "missions";
+      render();
+    } else if (action === "close-mission-viewer") {
+      clearComicTimer();
+      state.missionsActiveId = null;
+      state.screen = "missions";
       render();
     } else if (action === "go-stickers") {
       state.stickerStatus = { text: "", kind: "" };
