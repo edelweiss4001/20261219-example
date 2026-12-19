@@ -1,0 +1,6 @@
+{
+  "name": "서울풍납초등학교 AI·에듀테크 활용 약속",
+  "description": "서울특별시교육청 가이드라인 기반 초등학생 AI·에듀테크 5대 핵심 가치 홀로그램 카드 도감 및 다짐서 웹앱",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

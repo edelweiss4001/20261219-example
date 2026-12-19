@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>서울풍납초등학교 AI·에듀테크 활용 약속</title>
+    <meta
+      name="description"
+      content="서울특별시교육청 가이드라인 기반 초등학생 AI·에듀테크 5대 핵심 가치 홀로그램 카드 도감 및 다짐서 웹앱"
+    />
+    <meta property="og:title" content="서울풍납초등학교 AI·에듀테크 활용 약속" />
+    <meta
+      property="og:description"
+      content="서울특별시교육청 가이드라인 기반 초등학생 AI·에듀테크 5대 핵심 가치 홀로그램 카드 도감 및 다짐서 웹앱"
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Jua&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="aurora-backdrop" aria-hidden="true">
+      <div class="aurora-orb orb-sky"></div>
+      <div class="aurora-orb orb-mint"></div>
+      <div class="aurora-orb orb-lavender"></div>
+      <div class="aurora-orb orb-pink"></div>
+      <div class="aurora-prism-grid"></div>
+    </div>
+
+    <main class="stage-viewport">
+      <div id="stage-frame" class="stage-frame" data-screen="start">
+        <div id="stage-bg" class="stage-bg" aria-hidden="true"></div>
+        <button
+          type="button"
+          id="sound-toggle-btn"
+          class="sound-toggle-btn"
+          data-action="toggle-sound"
+          aria-pressed="true"
+          aria-label="소리 켜짐, 누르면 소리 끄기"
+        >
+          <svg class="sound-icon sound-icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg class="sound-icon sound-icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+          <span id="sound-toggle-label">소리 켜짐</span>
+        </button>
+        <div id="app" class="stage-content" role="application" aria-label="AI·에듀테크 활용 약속 카드 도감"></div>
+      </div>
+    </main>
+
+    <div id="modal-root" aria-live="polite"></div>
+
+    <script src="data.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
