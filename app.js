@@ -346,9 +346,15 @@
         ? `<p class="start-bg-credit">${escapeHtml(DATA.background.creditText)}</p>`
         : "";
 
+    const sourcePrefix = "서울특별시교육청";
+    const sourceLineHtml =
+      DATA.officeLogo && DATA.sourceLine.startsWith(sourcePrefix)
+        ? `<span class="start-source-logo-badge"><img class="start-source-logo" src="${escapeHtml(DATA.officeLogo)}" alt="서울특별시교육청" data-fallback-label="서울특별시교육청" /></span><span>${escapeHtml(DATA.sourceLine.slice(sourcePrefix.length).trimStart())}</span>`
+        : escapeHtml(DATA.sourceLine);
+
     appRoot.innerHTML = `
       <section class="screen start-screen" aria-label="시작 화면">
-        <div class="start-source-line">${escapeHtml(DATA.sourceLine)}</div>
+        <div class="start-source-line">${sourceLineHtml}</div>
 
         <div class="start-title-plate">
           <div class="start-school-lockup">

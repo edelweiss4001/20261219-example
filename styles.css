@@ -543,8 +543,12 @@ input:focus-visible,
   left: 50%;
   transform: translateX(-50%);
   width: auto;
-  max-width: 68%;
-  padding: 0.72cqh 1.8cqw;
+  max-width: 86%;
+  padding: 0.55cqh 1.4cqw;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55em;
   font-size: clamp(11px, 1.08cqw, 15px);
   font-weight: 700;
   color: var(--ink-secondary);
@@ -557,6 +561,24 @@ input:focus-visible,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.start-source-logo-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.22em 0.55em;
+  border-radius: 0.45em;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  flex-shrink: 0;
+}
+
+.start-source-logo {
+  display: block;
+  height: 1.55em;
+  width: auto;
+  object-fit: contain;
 }
 
 .start-title-plate {

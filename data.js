@@ -18,6 +18,7 @@ window.APP_DATA = {
   appTitle: "AI·에듀테크 활용 약속",
   subtitle: "5대 핵심 가치 홀로그램 카드를 모아 나만의 다짐서를 완성해요.",
   sourceLine: "서울특별시교육청 「AI·에듀테크 공교육 도입 및 활용 가이드라인」을 바탕으로 만들었습니다.",
+  officeLogo: "images/sen-logo.png",
   sourceShort: "근거: 서울특별시교육청 「AI·에듀테크 공교육 도입 및 활용 가이드라인」(v1.0)",
   pledgeMessage: "나는 AI와 에듀테크를 바르고 안전하게, 함께 성장하는 도구로 활용할 것을 다짐합니다.",
   aiCreditText: "생성형 AI로 제작",
